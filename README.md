@@ -534,3 +534,715 @@ Clienttype=5
 
 ---
 
+
+### **Casino Portal Data Retrieval API**
+
+**Purpose:**
+Retrieve information from the **QuickFire Casino Portal API** including casinos, games, operators, currencies, and related credentials.
+This API consolidates multiple endpoints under one logical access layer.
+
+**Base URL:**
+`https://casinoportal.gameassists.co.uk`
+
+**Authentication:**
+Bearer Token (retrieved using `Get-QFPortalToken` API)
+
+**Common Header:**
+
+```json
+{
+  "Authorization": "Bearer <your_token_here>"
+}
+```
+
+---
+
+#### **Endpoints Overview**
+
+| Use Case                 | Endpoint                                                | Method | Notes                       |
+| ------------------------ | ------------------------------------------------------- | ------ | --------------------------- |
+| All Casinos              | `/api/Casino/Ggl/`                                      | GET    | Retrieve all casino details |
+| All Games                | `/api/Games/List/`                                      | GET    | Retrieve all games          |
+| All Operators            | `/api/Operator/Ggl/`                                    | GET    | Retrieve all operators      |
+| Casino by ID             | `/api/Casino/Ggl/{CasinoID}`                            | GET    | One or more casino IDs      |
+| Casino by Name           | `/api/Casino/Ggl/Name/Contains/{CasinoName}`            | GET    | Partial match               |
+| Casinos by Operator      | `/api/Casino/Ggl/OperatorID/{OperatorID}`               | GET    | Linked to Operator          |
+| Games by MID/CID         | `/api/Games/List/` (filter locally)                     | GET    | No direct API filter        |
+| Games by Name            | `/api/Games/List/Name/{GameName}`                       | GET    | Partial match               |
+| Operator by ID           | `/api/Operator/Ggl/{OperatorID}`                        | GET    | One or more IDs             |
+| Currencies by Operator   | `/api/BetSettings/{OperatorID}/Currencies`              | GET    | Defaults to 41662           |
+| Operator Security (Prod) | `/api/Passwords/Ggl/BackOffice/{OperatorID}/Production` | GET    | Back office credentials     |
+| Operator Security (UAT)  | `/api/Passwords/Ggl/BackOffice/{OperatorID}/UAT`        | GET    | Test credentials            |
+| Website Credentials      | `/api/Passwords/Ggl/Website/{CasinoID}`                 | GET    | Casino website access       |
+
+---
+
+#### **Example Python Implementation**
+
+```python
+import requests
+
+def get_qfportal_data(endpoint, token, host="casinoportal.gameassists.co.uk"):
+    """
+    Retrieve data from Casino Portal API using bearer authentication.
+    """
+    url = f"https://{host}{endpoint}"
+    headers = {"Authorization": f"Bearer {token}"}
+    response = requests.get(url, headers=headers)
+    response.raise_for_status()
+    return response.json()
+
+# Example 1: Get Casino details
+token = "<YOUR_BEARER_TOKEN>"
+casino_id = 54321
+casino_data = get_qfportal_data(f"/api/Casino/Ggl/{casino_id}", token)
+
+# Example 2: Search by Game Name
+game_name = "Reel Thunder"
+games = get_qfportal_data(f"/api/Games/List/Name/{game_name}", token)
+
+# Example 3: Get currencies for an Operator
+currencies = get_qfportal_data(f"/api/BetSettings/41662/Currencies", token)
+```
+
+---
+
+#### **Sample Response (Casino Info)**
+
+```json
+{
+  "productId": 54321,
+  "productName": "Quickfire Casino",
+  "OperatorId": 12345,
+  "OperatorName": "ABC Gaming",
+  "GamingSystemName": "GGL",
+  "HostingSiteId": 1001,
+  "marketType": "Production",
+  "Environment": "Live",
+  "BepType": "Standard",
+  "GamingServerId": 98765,
+  "loginPrefix": "QFCASINO"
+}
+```
+
+---
+
+#### **Notes**
+
+* The `CasinoType` defaults to `"Ggl"`.
+* Use the `/api/swagger/index.html` page for schema and testing.
+* Filtering by `MID` and `CID` must be done client-side (Python) as the API does not provide a direct lookup.
+* Response objects vary depending on endpoint type.
+* Recommended: cache `/api/Games/List/` results for 24 hours to optimize repeated lookups.
+
+---
+
+## **Player Audit Retrieval API**
+
+**Purpose:**
+Retrieve **transaction** or **financial** audit details for a player from the **Back Office Help Desk Express API**.
+
+This API is used for compliance, reporting, and troubleshooting — to analyze player activity, balances, and transaction history between specific dates.
+
+---
+
+### **Base URL**
+
+```
+https://api{HostingSiteID}.api.valueactive.eu
+```
+
+(Example: `https://api3.api.valueactive.eu` for Malta)
+
+---
+
+### **Endpoints**
+
+| Audit Type        | Endpoint                                                            | Method |
+| ----------------- | ------------------------------------------------------------------- | ------ |
+| Transaction Audit | `/BackOffice/HelpDeskExpress/v1/financialAudits/transactionDetails` | POST   |
+| Financial Audit   | `/BackOffice/HelpDeskExpress/v1/financialAudits/financialDetails`   | POST   |
+
+---
+
+### **Headers**
+
+| Header          | Description              |
+| --------------- | ------------------------ |
+| `Authorization` | `Bearer <OperatorToken>` |
+| `Content-Type`  | `application/json`       |
+
+---
+
+### **Request Body (JSON)**
+
+| Field           | Type              | Required | Description                                                                              |
+| --------------- | ----------------- | -------- | ---------------------------------------------------------------------------------------- |
+| `UserId`        | int               | ✅        | Player ID whose audit data is being requested                                            |
+| `ProductId`     | int               | ✅        | Casino/Product ID                                                                        |
+| `StartDate`     | string (ISO 8601) | ✅        | Start date/time in UTC                                                                   |
+| `EndDate`       | string (ISO 8601) | ✅        | End date/time in UTC                                                                     |
+| `SortDirection` | string            | ✅        | `"1"` = ascending, `"2"` = descending                                                    |
+| `moduleFilter`  | object            | Optional | Used only for Transaction Audits (example: `{ "moduleIdMin": 123, "moduleIdMax": 123 }`) |
+
+---
+
+### **Python Example Implementation**
+
+```python
+import requests
+from datetime import datetime, timedelta
+
+def get_qf_audit(
+    token: str,
+    hosting_site_id: int,
+    user_id: int,
+    casino_id: int,
+    start_date: datetime = None,
+    end_date: datetime = None,
+    financial_audit: bool = False,
+    module_id: int = None,
+    sort_ascending: bool = False,
+    no_currency_conversion: bool = False,
+    api_host: str = "api.valueactive.eu"
+):
+    """
+    Retrieve player transaction or financial audit from Back Office Help Desk Express API.
+    """
+
+    # Prepare endpoint and body
+    base_url = f"https://api{hosting_site_id}.{api_host}"
+    path = "/BackOffice/HelpDeskExpress/v1/financialAudits/financialDetails" if financial_audit \
+           else "/BackOffice/HelpDeskExpress/v1/financialAudits/transactionDetails"
+    url = f"{base_url}{path}"
+
+    start_date = start_date or (datetime.utcnow() - timedelta(days=40))
+    end_date = end_date or datetime.utcnow()
+
+    body = {
+        "UserId": user_id,
+        "ProductId": casino_id,
+        "StartDate": start_date.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "EndDate": end_date.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "SortDirection": "1" if sort_ascending else "2"
+    }
+
+    if module_id and not financial_audit:
+        body["moduleFilter"] = {"moduleIdMin": module_id, "moduleIdMax": module_id}
+
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+    # Retry logic for flaky endpoints
+    for attempt in range(3):
+        try:
+            response = requests.post(url, headers=headers, json=body, timeout=30)
+            response.raise_for_status()
+            data = response.json()
+            break
+        except requests.RequestException as e:
+            if attempt < 2 and response.status_code in [404, 500, 502, 503, 504]:
+                continue
+            raise RuntimeError(f"Failed to retrieve audit data: {e}")
+
+    # Convert currency to cents if required
+    if not no_currency_conversion:
+        if financial_audit:
+            for record in data.get("financialAuditDetails", []):
+                record["changeAmount"] = record.get("changeAmount", 0) * 100
+                record["finalBalance"] = record.get("finalBalance", 0) * 100
+        else:
+            for record in data.get("transactionAuditDetails", []):
+                amount = record.get("amount", 0)
+                record["amount"] = abs(amount) * 100
+
+    # Return parsed data
+    return data.get("financialAuditDetails") if financial_audit else data.get("transactionAuditDetails")
+
+```
+
+---
+
+### **Example Usage**
+
+```python
+token = "<OperatorBearerToken>"
+hosting_site_id = 3  # Malta
+user_id = 12345678
+casino_id = 98765
+
+# Get last 30 days of transaction audit
+transactions = get_qf_audit(
+    token,
+    hosting_site_id,
+    user_id,
+    casino_id,
+    start_date=datetime.utcnow() - timedelta(days=30),
+)
+
+# Get financial audit
+financials = get_qf_audit(
+    token,
+    hosting_site_id,
+    user_id,
+    casino_id,
+    financial_audit=True
+)
+```
+
+---
+
+### **Sample Transaction Audit Response**
+
+```json
+[
+  {
+    "transactionNumber": 456789,
+    "userId": 12345678,
+    "userName": "player001",
+    "amount": 2500,
+    "currencyCode": "EUR",
+    "transactionTime": "2025-10-01T12:45:00Z",
+    "transactionType": "BET",
+    "statusDescription": "SUCCESS",
+    "externalGameName": "Mega Moolah",
+    "moduleId": 1002
+  }
+]
+```
+
+---
+
+### **Sample Financial Audit Response**
+
+```json
+[
+  {
+    "transactionNumber": 456789,
+    "clientId": 12345678,
+    "changeAmount": 5000,
+    "finalBalance": 125000,
+    "gameName": "Roulette Royale",
+    "sessionId": 998877,
+    "transactionTime": "2025-10-01T10:45:00Z",
+    "event": "DEPOSIT"
+  }
+]
+```
+
+---
+
+### **Notes**
+
+* All timestamps must be in **UTC**.
+* The `HostingSiteID` determines which regional cluster is queried.
+  Example: `2 = Malta`, `3 = Canada`, `9 = Gibraltar`.
+* Currency is expressed in **cents** by default for consistency with SQL data.
+* Retry logic handles transient API failures (e.g., 502/503).
+
+---
+
+
+## **Player Lookup API**
+
+**Purpose:**
+Validate whether a player (by login name) exists on a given **CasinoID**, and retrieve their corresponding **UserID** if found.
+
+---
+
+### **Base URL**
+
+```
+https://api{HostingSiteID}.api.valueactive.eu
+```
+
+(Example: `https://api3.api.valueactive.eu` for MIT – Canada)
+
+---
+
+### **Endpoint**
+
+| Method | Path                                   |
+| ------ | -------------------------------------- |
+| `POST` | `/Account/v1/accounts/checkUserExists` |
+
+---
+
+### **Headers**
+
+| Header          | Description              |
+| --------------- | ------------------------ |
+| `Authorization` | `Bearer <OperatorToken>` |
+| `Content-Type`  | `application/json`       |
+
+---
+
+### **Request Body (JSON)**
+
+| Field       | Type   | Required | Description                                                 |
+| ----------- | ------ | -------- | ----------------------------------------------------------- |
+| `productId` | int    | ✅        | The Casino/Product ID where the player is registered        |
+| `username`  | string | ✅        | The player's login name (must exactly match CasinoDB entry) |
+
+**Example:**
+
+```json
+{
+  "productId": 98765,
+  "username": "GuyIncognito"
+}
+```
+
+---
+
+### **Successful Response (200)**
+
+| Field                 | Type | Description                                           |
+| --------------------- | ---- | ----------------------------------------------------- |
+| `RegisteredProductId` | int  | The Casino ID that owns the player account            |
+| `UserId`              | int  | The system-generated internal user ID for that player |
+
+**Example Response:**
+
+```json
+{
+  "RegisteredProductId": 98765,
+  "UserId": 12345678
+}
+```
+
+---
+
+### **Error Responses**
+
+| HTTP Code | Description                                                       |
+| --------- | ----------------------------------------------------------------- |
+| `403`     | Invalid or expired token / token not authorized for this CasinoID |
+| `404`     | User not found                                                    |
+| `500`     | Server or HostingSiteID mismatch                                  |
+| `502–504` | Temporary API downtime or timeout                                 |
+
+---
+
+### **Python Implementation**
+
+```python
+import requests
+
+def get_qf_user(token: str, hosting_site_id: int, login: str, casino_id: int, api_host: str = "api.valueactive.eu"):
+    """
+    Validate if a player login exists on a specific CasinoID and retrieve their UserID.
+
+    Args:
+        token (str): Operator bearer token (retrieved using Get-QFOperatorToken equivalent).
+        hosting_site_id (int): Hosting site ID (e.g., 2 = Malta, 3 = Canada, 9 = Gibraltar, etc.).
+        login (str): Player login name (exact match required, no wildcards).
+        casino_id (int): Casino/Product ID.
+        api_host (str): Base API hostname (default: "api.valueactive.eu").
+
+    Returns:
+        dict: { "casinoId": <int>, "userId": <int> } if user exists, otherwise None.
+
+    Raises:
+        RuntimeError: If request fails or invalid parameters are supplied.
+    """
+
+    # Clean host name (remove protocol and extra paths)
+    api_host = api_host.lower().replace("https://", "").replace("http://", "").split("/")[0]
+    url = f"https://api{hosting_site_id}.{api_host}/Account/v1/accounts/checkUserExists"
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json"
+    }
+
+    payload = {
+        "productId": casino_id,
+        "username": login.strip()
+    }
+
+    try:
+        response = requests.post(url, headers=headers, json=payload, timeout=30)
+        if response.status_code == 200:
+            data = response.json()
+            return {
+                "casinoId": data.get("RegisteredProductId"),
+                "userId": data.get("UserId")
+            }
+        elif response.status_code == 403:
+            raise RuntimeError("Invalid token or insufficient permissions for this CasinoID.")
+        elif response.status_code == 500:
+            raise RuntimeError("Server error or incorrect HostingSiteID. Try again later.")
+        elif response.status_code == 404:
+            return None  # user not found
+        else:
+            raise RuntimeError(f"Unexpected error ({response.status_code}): {response.text}")
+    except requests.RequestException as e:
+        raise RuntimeError(f"Failed to call Account API: {e}")
+```
+
+---
+
+### **Example Usage**
+
+```python
+token = "<OperatorBearerToken>"
+hosting_site_id = 3  # MIT (Canada)
+casino_id = 98765
+login = "GuyIncognito"
+
+user = get_qf_user(token, hosting_site_id, login, casino_id)
+
+if user:
+    print(f"User found! ID: {user['userId']} on Casino: {user['casinoId']}")
+else:
+    print("No matching user found.")
+```
+
+---
+
+### **Notes**
+
+* The `Login` **must exactly match** the player's username in the Casino database.
+  Wildcards or partial matches are not supported.
+* You can omit the Casino login prefix (e.g., `CA_`), as the system handles this internally.
+* HostingSiteIDs correspond to regional clusters:
+
+  * `2`: Malta (MAL)
+  * `3`: Canada (MIT)
+  * `9`: Gibraltar (GIC)
+  * `25`: Croatia (CIL)
+  * `29`: IOA Staging
+
+---
+
+## **Reconciliation API (Quickfire)**
+
+**Purpose:**
+Interact with the Reconciliation service to manage **pending transactions**, **commit/rollback queues**, **unlock rounds**, and **fetch game round details** for operators.
+
+---
+
+### **Base URL**
+
+```
+https://api{HostingSiteID}.api.valueactive.eu/ExternalOperators/Reconciliation/v1/api
+```
+
+**Example:**
+For Canada (MIT, HostingSiteID = 3)
+
+```
+https://api3.api.valueactive.eu/ExternalOperators/Reconciliation/v1/api
+```
+
+---
+
+## ⚙️ **Endpoints**
+
+| Function               | Method | Path                                                                                       | Description                                                                       |
+| ---------------------- | ------ | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| **Round Info**         | `GET`  | `/pendingtransactions/transaction/{TransactionID}/user/{UserID}/product/{CasinoID}`        | Fetch details for a specific game round                                           |
+| **Queue Info**         | `POST` | `/pendingtransactions/all`                                                                 | Retrieve queue status for Commit, Rollback, PendingAdminEvent, and IncompleteGame |
+| **Unlock Transaction** | `POST` | `/pendingtransactions/transaction/{TransactionID}/user/{UserID}/product/{CasinoID}/unlock` | Unlock stuck transactions from Commit/Rollback queues                             |
+
+---
+
+### **Authentication**
+
+| Header          | Value                    |
+| --------------- | ------------------------ |
+| `Authorization` | `Bearer <OperatorToken>` |
+| `Content-Type`  | `application/json`       |
+
+> 🔐 The `Token` is retrieved using the **Get-QFOperatorToken** function (or equivalent API).
+
+---
+
+## 🧾 **Endpoints in Detail**
+
+### 1️⃣ **Get Round Info**
+
+**Request**
+
+`GET /pendingtransactions/transaction/{TransactionID}/user/{UserID}/product/{CasinoID}`
+
+**Response Example**
+
+```json
+{
+  "transactionId": 10012345,
+  "productId": 98765,
+  "userId": 654321,
+  "status": "Commit",
+  "betAmount": 1.25,
+  "winAmount": 2.50,
+  "currency": "EUR",
+  "timestamp": "2025-10-31T09:41:21Z"
+}
+```
+
+---
+
+### 2️⃣ **Get Queue Info**
+
+**Request**
+
+`POST /pendingtransactions/all`
+
+**Body Example**
+
+```json
+{
+  "CommitQueue": { "include": "true" },
+  "RollbackQueue": { "include": "true" },
+  "IncompleteGameQueue": { "include": "true" },
+  "PendingAdminEventQueue": { "include": "true" },
+  "productIds": [98765],
+  "UserId": 654321
+}
+```
+
+**Response Example**
+
+```json
+{
+  "CommitQueue": { "total": 2, "transactions": [1001, 1002] },
+  "RollbackQueue": { "total": 0 },
+  "IncompleteGameQueue": { "total": 1, "transactions": [1005] }
+}
+```
+
+---
+
+### 3️⃣ **Unlock Transaction**
+
+**Request**
+
+`POST /pendingtransactions/transaction/{TransactionID}/user/{UserID}/product/{CasinoID}/unlock`
+
+**Body Example**
+
+```json
+{ "externalReference": "Manual_Unlock_2025_10_31" }
+```
+
+**Response Example**
+
+```json
+{
+  "transactionId": 1005,
+  "status": "Unlocked",
+  "message": "Transaction successfully committed."
+}
+```
+
+---
+
+## **Python Implementation**
+
+Here’s a unified Python version of the PowerShell cmdlet:
+
+```python
+import requests
+
+class QFReconciliationAPI:
+    def __init__(self, token: str, hosting_site_id: int, casino_id: int, api_host="api.valueactive.eu"):
+        self.token = token
+        self.hosting_site_id = hosting_site_id
+        self.casino_id = casino_id
+        self.api_host = api_host.replace("https://", "").replace("http://", "").split("/")[0]
+        self.base_url = f"https://api{hosting_site_id}.{self.api_host}/ExternalOperators/Reconciliation/v1/api"
+        self.headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Content-Type": "application/json"
+        }
+
+    def get_round_info(self, user_id: int, transaction_ids: list[int]):
+        results = []
+        for tid in sorted(set(transaction_ids)):
+            url = f"{self.base_url}/pendingtransactions/transaction/{tid}/user/{user_id}/product/{self.casino_id}"
+            try:
+                res = requests.get(url, headers=self.headers, timeout=30)
+                if res.status_code == 200:
+                    results.append(res.json())
+                else:
+                    print(f"[{tid}] Failed ({res.status_code}): {res.text}")
+            except requests.RequestException as e:
+                print(f"[{tid}] Error: {e}")
+        return results
+
+    def get_queue_info(self, user_id: int | None = None):
+        url = f"{self.base_url}/pendingtransactions/all"
+        body = {
+            "CommitQueue": {"include": "true"},
+            "RollbackQueue": {"include": "true"},
+            "IncompleteGameQueue": {"include": "true"},
+            "PendingAdminEventQueue": {"include": "true"},
+            "productIds": [self.casino_id]
+        }
+        if user_id:
+            body["UserId"] = user_id
+        res = requests.post(url, headers=self.headers, json=body, timeout=30)
+        if res.status_code == 200:
+            return res.json()
+        raise RuntimeError(f"Queue info failed ({res.status_code}): {res.text}")
+
+    def unlock_transaction(self, user_id: int, transaction_ids: list[int], reference: str | None = None):
+        responses = []
+        for tid in sorted(set(transaction_ids)):
+            url = f"{self.base_url}/pendingtransactions/transaction/{tid}/user/{user_id}/product/{self.casino_id}/unlock"
+            body = {"externalReference": reference or "ManualUnlock"}
+            try:
+                res = requests.post(url, headers=self.headers, json=body, timeout=30)
+                status_msg = "Unlocked" if res.status_code == 200 else f"Failed ({res.status_code})"
+                responses.append({
+                    "transactionId": tid,
+                    "status": status_msg,
+                    "details": res.text
+                })
+            except requests.RequestException as e:
+                responses.append({
+                    "transactionId": tid,
+                    "status": "Error",
+                    "details": str(e)
+                })
+        return responses
+```
+
+---
+
+### **Example Usage**
+
+```python
+token = "<OperatorBearerToken>"
+hosting_site_id = 2   # MALTA
+casino_id = 98765
+user_id = 654321
+
+recon = QFReconciliationAPI(token, hosting_site_id, casino_id)
+
+# 1. Get queue info
+queues = recon.get_queue_info(user_id)
+print(queues)
+
+# 2. Get round details
+rounds = recon.get_round_info(user_id, [1001, 1002])
+print(rounds)
+
+# 3. Unlock transactions
+unlock_results = recon.unlock_transaction(user_id, [1001, 1002], reference="ManualUnlock_Test")
+print(unlock_results)
+```
+
+---
+
+### **Notes**
+
+* All calls require a **valid Operator Token** (retrieved via `Get-QFOperatorToken`).
+* Transaction unlocks **commit or rollback** pending entries in the **VanguardState DB**.
+* Always notify the operator when unlocking — player balances may be affected.
+* The API is **idempotent** for unlocks: unlocking an already processed transaction returns success (`200 OK`) with no effect.
+
+---
+
+
